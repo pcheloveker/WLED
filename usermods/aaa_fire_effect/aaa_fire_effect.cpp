@@ -42,16 +42,7 @@ static const char _data_FX_MODE_AAA_FIRE[] PROGMEM = "AAA Fire@!;Speed;Intensity
 class AaaFireEffectUsermod : public Usermod {
  private:
   bool enabled = true;
-  bool buttonPressed = false;
-  uint32_t lastButtonPress = 0;
-  uint32_t effectStartTime = 0;
-  uint8_t previousEffect = 0;
-  bool effectActive = false;
-  uint32_t effectDuration = 20000; // 20 seconds in milliseconds
   uint8_t aaaFireEffectId = 255; // Will be set to actual ID after adding effect
-  
-  // Button pin configuration
-  int buttonPin = 0; // GPIO0, can be changed
   
  public:
   void setup() override {
@@ -61,85 +52,30 @@ class AaaFireEffectUsermod : public Usermod {
     // Debug: print the actual effect ID
     DEBUG_PRINT(F("AAA Fire effect ID: "));
     DEBUG_PRINTLN(aaaFireEffectId);
-    
-    // Setup button pin
-    pinMode(buttonPin, INPUT_PULLUP);
   }
   
   void loop() override {
     if (!enabled) return;
     
-    // Check button state
-    bool currentButtonState = !digitalRead(buttonPin); // Inverted because of pullup
-    
-    // Detect button press (rising edge)
-    if (currentButtonState && !buttonPressed) {
-      buttonPressed = true;
-      lastButtonPress = millis();
-      
-      // Start AAA Fire effect
-      startAaaFireEffect();
-    }
-    
-    // Detect button release (falling edge)
-    if (!currentButtonState && buttonPressed) {
-      buttonPressed = false;
-    }
-    
-    // Check if effect should end
-    if (effectActive && (millis() - effectStartTime > effectDuration)) {
-      stopAaaFireEffect();
-    }
+    // No button handling - effect is available as regular effect only
   }
   
-  void startAaaFireEffect() {
-    if (effectActive) return; // Already active
-    
-    // Store current effect
-    previousEffect = strip.getSegment(0).mode;
-    
-    // Activate AAA Fire effect using the correct ID
-    strip.getSegment(0).setMode(aaaFireEffectId);
-    
-    effectStartTime = millis();
-    effectActive = true;
-    
-    // Log the activation
-    DEBUG_PRINTLN(F("AAA Fire effect activated"));
-  }
-  
-  void stopAaaFireEffect() {
-    if (!effectActive) return;
-    
-    // Restore previous effect
-    strip.getSegment(0).setMode(previousEffect);
-    
-    effectActive = false;
-    
-    // Log the deactivation
-    DEBUG_PRINTLN(F("AAA Fire effect deactivated"));
-  }
+
   
   // Handle API requests
   void connected() override {
     // Add API endpoints when WiFi is connected
     server.on(F("/aaa_fire"), HTTP_POST, [this](AsyncWebServerRequest *request) {
-      startAaaFireEffect();
+      // Activate the effect
+      strip.getSegment(0).setMode(aaaFireEffectId);
       request->send(200, "application/json", "{\"status\":\"AAA Fire effect activated\"}");
-    });
-    
-    server.on(F("/aaa_fire"), HTTP_DELETE, [this](AsyncWebServerRequest *request) {
-      stopAaaFireEffect();
-      request->send(200, "application/json", "{\"status\":\"AAA Fire effect deactivated\"}");
     });
     
     server.on(F("/aaa_fire"), HTTP_GET, [this](AsyncWebServerRequest *request) {
       char response[200];
       snprintf(response, sizeof(response), 
-              "{\"active\":%s,\"duration\":%u,\"remaining\":%u}",
-              effectActive ? "true" : "false",
-              (unsigned int)effectDuration,
-              effectActive ? (unsigned int)(effectDuration - (millis() - effectStartTime)) : 0);
+              "{\"effect_id\":%u}",
+              aaaFireEffectId);
       request->send(200, "application/json", response);
     });
   }
