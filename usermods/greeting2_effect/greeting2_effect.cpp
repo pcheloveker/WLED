@@ -1,42 +1,64 @@
 #include "wled.h"
 
-// Greeting 2 Effect: Amber Fill Only
-// Phase 1: Amber-заполнение (поворотники) - right to left, 2 times
+// Greeting 2 Effect: Development from scratch
+// Stage 1: Simple white fill from start to end in 500ms
 static uint16_t mode_greeting2(void) {
-  static uint16_t step = 0;
-  static uint8_t repeat = 0;
+  static uint16_t currentLED = 0;
+  static uint32_t lastStep = 0;
   
-  // Amber color (orange turn signal)
-  uint32_t amberColor = SEGMENT.colors[1]; // Secondary color (amber)
+  // Configuration for batch lighting
+  const uint8_t BATCH_SIZE = 12; // LEDs per batch
+  const uint16_t BATCH_FADE_TIME = 300; // 100ms to fade from dim to bright
   
-  // Start from rightmost LED
-  if (step == 0) {
-    step = SEGLEN - 1;
-  }
+  // Calculate timing: batch lighting with fade
+  const uint16_t delayPerBatch = 50; // 50ms between batches
   
-  // Set current position to amber color
-  SEGMENT.setPixelColor(step, amberColor);
-  step--;
-  
-  // Check if we've filled the entire strip
-  if (step < 0) {
-    repeat++;
-    if (repeat < 2) {
-      // Repeat amber fill - clear screen first
-      SEGMENT.fadeToBlackBy(255);
-      step = SEGLEN - 1;
+  // Check if it's time to move to next batch
+  if (strip.now - lastStep >= delayPerBatch) {
+    // Calculate current batch
+    uint8_t currentBatch = currentLED / BATCH_SIZE;
+    
+    if (currentLED < SEGLEN) {
+      // Calculate fade progress within current batch (0 to 255)
+      uint32_t fadeStartTime = strip.now - (currentBatch * delayPerBatch);
+      uint8_t brightness = 0;
+      
+      if (fadeStartTime < BATCH_FADE_TIME) {
+        // Fade from dim to bright over 100ms
+        brightness = (fadeStartTime * 255) / BATCH_FADE_TIME;
+      } else {
+        // Keep at full brightness
+        brightness = 255;
+      }
+      
+      // Create orange color with current brightness
+      uint8_t r = (0xFF * brightness) / 255; // Red component
+      uint8_t g = (0x80 * brightness) / 255; // Green component (half of red for orange)
+      uint8_t b = 0x00; // No blue component
+      
+      uint32_t currentColor = (r << 16) | (g << 8) | b; // RGB to uint32
+      
+      // Light up all LEDs in current batch with same brightness
+      uint16_t batchStart = currentBatch * BATCH_SIZE;
+      for (uint8_t i = 0; i < BATCH_SIZE && (batchStart + i) < SEGLEN; i++) {
+        SEGMENT.setPixelColor(batchStart + i, currentColor);
+      }
+      
+      currentLED += BATCH_SIZE; // Move to next batch
+      lastStep = strip.now;
     } else {
-      // After 2 repeats, restart the effect
-      repeat = 0;
-      step = SEGLEN - 1;
+      // All LEDs filled, restart
+      currentLED = 0;
+      SEGMENT.fadeToBlackBy(255); // Clear all
+      lastStep = strip.now;
     }
   }
   
-  // Delay: 250ms / 120 LEDs ≈ 2ms, but using 20ms for visibility
-  return 20;
+  // Return 0 to avoid additional delays - timing is controlled by delayPerBatch
+  return 0;
 }
 
-static const char _data_FX_MODE_GREETING2[] PROGMEM = "Greeting 2@!;Speed;Intensity;Custom1;Custom2;";
+static const char _data_FX_MODE_GREETING2[] PROGMEM = "AAA Greeting 2@!;Speed;Intensity;Custom1;Custom2;";
 
 /////////////////////
 //  UserMod Class  //
