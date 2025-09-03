@@ -3,29 +3,63 @@
 // Greeting 2 Effect: Development from scratch
 // Stage 1: Simple white fill from start to end in 500ms
 static uint16_t mode_greeting2(void) {
-  static uint16_t currentLED = 0;
+  // Static variables to maintain state between calls
+  static uint8_t currentBatch = 0;
+  static uint32_t batchStartTime = 0;
   static uint32_t lastStep = 0;
+  static uint8_t cycleCount = 0; // Count completed cycles
+  
+  // Check if we need to reset the effect state
+  extern bool resetGreeting2Effect;
+  if (resetGreeting2Effect) {
+    currentBatch = 0;
+    batchStartTime = 0;
+    lastStep = 0;
+    cycleCount = 0;
+    resetGreeting2Effect = false; // Clear the reset flag
+  }
+  
+  // Check if effect mode changed (effect was restarted)
+  static uint8_t lastEffectMode = 255; // Track effect mode changes
+  uint8_t currentEffectMode = strip.getMainSegment().mode;
+  if (currentEffectMode != lastEffectMode) {
+    // Effect mode changed, reset everything
+    currentBatch = 0;
+    batchStartTime = 0;
+    lastStep = 0;
+    cycleCount = 0;
+    lastEffectMode = currentEffectMode;
+  }
   
   // Configuration for batch lighting
-  const uint8_t BATCH_SIZE = 12; // LEDs per batch
-  const uint16_t BATCH_FADE_TIME = 300; // 100ms to fade from dim to bright
+  const uint8_t BATCH_SIZE = 12; // LEDs per batch (120 LEDs / 10 batches)
+  const uint8_t TOTAL_BATCHES = SEGLEN / BATCH_SIZE; // 10 batches total
+  const uint8_t MAX_CYCLES = 2; // Effect runs only 2 times
+  const uint16_t BATCH_FADE_TIME = 75; // 75ms to fade from dim to bright
   
-  // Calculate timing: batch lighting with fade
-  const uint16_t delayPerBatch = 50; // 50ms between batches
+  // Calculate timing: update every 10ms for smooth animation
+  const uint16_t delayPerFrame = 10;
   
-  // Check if it's time to move to next batch
-  if (strip.now - lastStep >= delayPerBatch) {
-    // Calculate current batch
-    uint8_t currentBatch = currentLED / BATCH_SIZE;
+  // Check if it's time to update
+  if (strip.now - lastStep >= delayPerFrame) {
     
-    if (currentLED < SEGLEN) {
-      // Calculate fade progress within current batch (0 to 255)
-      uint32_t fadeStartTime = strip.now - (currentBatch * delayPerBatch);
-      uint8_t brightness = 0;
+    // Check if we should stop the effect
+    if (cycleCount >= MAX_CYCLES) {
+      // Effect completed, turn off all LEDs
+      SEGMENT.fadeToBlackBy(255);
+      return 0;
+    }
+    
+    if (currentBatch < TOTAL_BATCHES) {
+      // Calculate time since this batch started
+      uint32_t timeInBatch = strip.now - batchStartTime;
       
-      if (fadeStartTime < BATCH_FADE_TIME) {
-        // Fade from dim to bright over 100ms
-        brightness = (fadeStartTime * 255) / BATCH_FADE_TIME;
+      // Calculate brightness for current batch (1 to 255)
+      uint8_t brightness = 1; // Start at minimum brightness
+      
+      if (timeInBatch < BATCH_FADE_TIME) {
+        // Fade from 1 to 255 over BATCH_FADE_TIME
+        brightness = 1 + ((timeInBatch * 254) / BATCH_FADE_TIME);
       } else {
         // Keep at full brightness
         brightness = 255;
@@ -44,20 +78,32 @@ static uint16_t mode_greeting2(void) {
         SEGMENT.setPixelColor(batchStart + i, currentColor);
       }
       
-      currentLED += BATCH_SIZE; // Move to next batch
-      lastStep = strip.now;
+      // Check if current batch is complete (reached full brightness)
+      if (timeInBatch >= BATCH_FADE_TIME) {
+        // Move to next batch
+        currentBatch++;
+        batchStartTime = strip.now; // Start timing for next batch
+      }
+      
     } else {
-      // All LEDs filled, restart
-      currentLED = 0;
-      SEGMENT.fadeToBlackBy(255); // Clear all
-      lastStep = strip.now;
+      // All batches completed, start next cycle
+      currentBatch = 0;
+      batchStartTime = strip.now;
+      cycleCount++; // Increment cycle counter
+      
+      // Clear all LEDs for next cycle
+      SEGMENT.fadeToBlackBy(255);
     }
+    
+    lastStep = strip.now;
   }
   
-  // Return 0 to avoid additional delays - timing is controlled by delayPerBatch
+  // Return 0 to avoid additional delays - timing is controlled by delayPerFrame
   return 0;
 }
 
+// Global variables for the effect
+bool resetGreeting2Effect = false; // Flag to reset effect state
 static const char _data_FX_MODE_GREETING2[] PROGMEM = "AAA Greeting 2@!;Speed;Intensity;Custom1;Custom2;";
 
 /////////////////////
@@ -111,6 +157,18 @@ class Greeting2EffectUsermod : public Usermod {
       // Stop effect when button is released
       stopGreeting2Effect();
     }
+    
+    // Check if effect mode changed (effect was restarted via app)
+    static uint8_t lastKnownEffectMode = 255;
+    uint8_t currentEffectMode = strip.getMainSegment().mode;
+    if (currentEffectMode != lastKnownEffectMode) {
+      // Effect mode changed
+      if (currentEffectMode == greeting2EffectId) {
+        // Our effect is now active, reset the state
+        resetGreeting2EffectState();
+      }
+      lastKnownEffectMode = currentEffectMode;
+    }
   }
   
   void startGreeting2Effect() {
@@ -124,9 +182,22 @@ class Greeting2EffectUsermod : public Usermod {
     
     effectActive = true;
     
+    // Reset effect state when starting
+    resetGreeting2EffectState();
+    
     // Log the activation
     DEBUG_PRINTLN(F("Greeting 2 effect activated"));
   }
+  
+  // Reset the effect's static variables
+  void resetGreeting2EffectState() {
+    // We need to reset the static variables in mode_greeting2
+    // Since we can't directly access them, we'll use a global flag
+    extern bool resetGreeting2Effect;
+    resetGreeting2Effect = true;
+  }
+  
+
   
   void stopGreeting2Effect() {
     if (!effectActive) return;
