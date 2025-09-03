@@ -1,47 +1,32 @@
 #include "wled.h"
 
-// Audi 2 Effect: Development from scratch
-// Stage 1: Simple white fill from start to end in 500ms
+// Global flag to reset the effect state
+bool resetAudi2Effect = false;
+
+// Audi 2 Effect: Moving wave with brightening tail (opposite to RED signal)
 static uint16_t mode_audi2(void) {
-  // Static variables to maintain state between calls
-  static uint8_t currentBatch = 0;
-  static uint32_t batchStartTime = 0;
+  static uint16_t currentPosition = 0;
   static uint32_t lastStep = 0;
-  static uint8_t cycleCount = 0; // Count completed cycles
+  static uint8_t cycleCount = 0;
+  static uint8_t lastEffectMode = 255;
   
   // Check if we need to reset the effect state
-  extern bool resetAudi2Effect;
-  if (resetAudi2Effect) {
-    currentBatch = 0;
-    batchStartTime = 0;
+  if (resetAudi2Effect || strip.getMainSegment().mode != lastEffectMode) {
+    currentPosition = 0;
     lastStep = 0;
     cycleCount = 0;
-    resetAudi2Effect = false; // Clear the reset flag
+    resetAudi2Effect = false;
+    lastEffectMode = strip.getMainSegment().mode;
+    
+    // Clear all LEDs when starting/resetting the effect
+    SEGMENT.fadeToBlackBy(255);
   }
   
-  // Check if effect mode changed (effect was restarted)
-  static uint8_t lastEffectMode = 255; // Track effect mode changes
-  uint8_t currentEffectMode = strip.getMainSegment().mode;
-  if (currentEffectMode != lastEffectMode) {
-    // Effect mode changed, reset everything
-    currentBatch = 0;
-    batchStartTime = 0;
-    lastStep = 0;
-    cycleCount = 0;
-    lastEffectMode = currentEffectMode;
-  }
-  
-  // Configuration for batch lighting
-  const uint8_t BATCH_SIZE = 12; // LEDs per batch (120 LEDs / 10 batches)
-  const uint8_t TOTAL_BATCHES = SEGLEN / BATCH_SIZE; // 10 batches total
   const uint8_t MAX_CYCLES = 2; // Effect runs only 2 times
-  const uint16_t BATCH_FADE_TIME = 75; // 75ms to fade from dim to bright
-  
-  // Calculate timing: update every 10ms for smooth animation
-  const uint16_t delayPerFrame = 10;
+  const uint16_t FRAME_DELAY = 1; // 1ms between frames for maximum speed
   
   // Check if it's time to update
-  if (strip.now - lastStep >= delayPerFrame) {
+  if (strip.now - lastStep >= FRAME_DELAY) {
     
     // Check if we should stop the effect
     if (cycleCount >= MAX_CYCLES) {
@@ -50,60 +35,64 @@ static uint16_t mode_audi2(void) {
       return 0;
     }
     
-    if (currentBatch < TOTAL_BATCHES) {
-      // Calculate time since this batch started
-      uint32_t timeInBatch = strip.now - batchStartTime;
-      
-      // Calculate brightness for current batch (1 to 255)
-      uint8_t brightness = 1; // Start at minimum brightness
-      
-      if (timeInBatch < BATCH_FADE_TIME) {
-        // Fade from 1 to 255 over BATCH_FADE_TIME
-        brightness = 1 + ((timeInBatch * 254) / BATCH_FADE_TIME);
-      } else {
-        // Keep at full brightness
-        brightness = 255;
+    // Create brightening effect (opposite to fadeToBlackBy)
+    // This makes the tail become brighter over time
+    for (uint16_t i = 0; i < SEGLEN; i++) {
+      uint32_t currentColor = SEGMENT.getPixelColor(i);
+      if (currentColor != 0) {
+        // Increase brightness of existing pixels (opposite to fadeToBlackBy)
+        uint8_t r = (currentColor >> 16) & 0xFF;
+        uint8_t g = (currentColor >> 8) & 0xFF;
+        uint8_t b = currentColor & 0xFF;
+        
+        // Brighten by reducing the "darkness"
+        r = r + ((255 - r) * 40 / 255); // Brighten by 40/255
+        g = g + ((255 - g) * 40 / 255);
+        b = b + ((255 - b) * 40 / 255);
+        
+        // Ensure we don't exceed 255
+        if (r > 255) r = 255;
+        if (g > 255) g = 255;
+        if (b > 255) b = 255;
+        
+        uint32_t brightenedColor = (r << 16) | (g << 8) | b;
+        SEGMENT.setPixelColor(i, brightenedColor);
       }
+    }
+    
+    // Add new orange pixels at current position - light up 2 LEDs at once
+    if (currentPosition < SEGLEN) {
+      // Create orange color with full brightness
+      uint32_t orangeColor = (0xFF << 16) | (0x80 << 8) | 0x00; // RGB(255, 128, 0)
+      SEGMENT.setPixelColor(currentPosition, orangeColor);
       
-      // Create orange color with current brightness
-      uint8_t r = (0xFF * brightness) / 255; // Red component
-      uint8_t g = (0x80 * brightness) / 255; // Green component (half of red for orange)
-      uint8_t b = 0x00; // No blue component
-      
-      uint32_t currentColor = (r << 16) | (g << 8) | b; // RGB to uint32
-      
-      // Light up all LEDs in current batch with same brightness
-      uint16_t batchStart = currentBatch * BATCH_SIZE;
-      for (uint8_t i = 0; i < BATCH_SIZE && (batchStart + i) < SEGLEN; i++) {
-        SEGMENT.setPixelColor(batchStart + i, currentColor);
+      // Also light up the next LED if available
+      if (currentPosition + 1 < SEGLEN) {
+        SEGMENT.setPixelColor(currentPosition + 1, orangeColor);
       }
-      
-      // Check if current batch is complete (reached full brightness)
-      if (timeInBatch >= BATCH_FADE_TIME) {
-        // Move to next batch
-        currentBatch++;
-        batchStartTime = strip.now; // Start timing for next batch
-      }
-      
-    } else {
-      // All batches completed, start next cycle
-      currentBatch = 0;
-      batchStartTime = strip.now;
-      cycleCount++; // Increment cycle counter
+    }
+    
+    // Move forward faster - 2 LEDs per frame
+    currentPosition += 2;
+    lastStep = strip.now;
+    
+    // Check if wave has reached the end
+    if (currentPosition >= SEGLEN) {
+      // Wave complete, start next cycle
+      currentPosition = 0;
+      cycleCount++;
       
       // Clear all LEDs for next cycle
       SEGMENT.fadeToBlackBy(255);
+      
+      // Add 200ms delay before next cycle
+      return 200;
     }
-    
-    lastStep = strip.now;
   }
   
-  // Return 0 to avoid additional delays - timing is controlled by delayPerFrame
-  return 0;
+  return 0; // No additional delay - timing controlled by FRAME_DELAY
 }
 
-// Global variables for the effect
-bool resetAudi2Effect = false; // Flag to reset effect state
 static const char _data_FX_MODE_AUDI2[] PROGMEM = "Audi 2@!;Speed;Intensity;Custom1;Custom2;";
 
 /////////////////////
@@ -177,27 +166,17 @@ class Audi2EffectUsermod : public Usermod {
     // Store current effect
     previousEffect = strip.getSegment(0).mode;
     
+    // Reset the effect state before starting
+    resetAudi2EffectState();
+    
     // Activate Audi 2 effect using the correct ID
     strip.getSegment(0).setMode(audi2EffectId);
-    
-    // Reset effect state when starting
-    resetAudi2EffectState();
     
     effectActive = true;
     
     // Log the activation
     DEBUG_PRINTLN(F("Audi 2 effect activated"));
   }
-  
-  // Reset the effect's static variables
-  void resetAudi2EffectState() {
-    // We need to reset the static variables in mode_audi2
-    // Since we can't directly access them, we'll use a global flag
-    extern bool resetAudi2Effect;
-    resetAudi2Effect = true;
-  }
-  
-
   
   void stopAudi2Effect() {
     if (!effectActive) return;
@@ -209,6 +188,14 @@ class Audi2EffectUsermod : public Usermod {
     
     // Log the deactivation
     DEBUG_PRINTLN(F("Audi 2 effect deactivated"));
+  }
+  
+  // Reset the effect's static variables
+  void resetAudi2EffectState() {
+    // We need to reset the static variables in mode_audi2
+    // Since we can't directly access them, we'll use a global flag
+    extern bool resetAudi2Effect;
+    resetAudi2Effect = true;
   }
   
   // Handle API requests
