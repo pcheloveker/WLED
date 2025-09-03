@@ -1,11 +1,25 @@
 #include "wled.h"
 
-// Greeting 1 Effect: Simplified Audi-style block animation
-static uint16_t mode_greeting1(void) {
+// Audi 1 Effect: Simplified Audi-style block animation
+// Global flag to reset the effect state
+bool resetAudi1Effect = false;
+
+static uint16_t mode_audi1(void) {
   static uint16_t step = 0;
   static uint8_t phase = 0; // 0: moving blocks, 1: wave brightness
   static uint32_t lastStep = 0;
   static uint32_t stepDelay = 50; // Default delay
+  static uint8_t lastEffectMode = 255;
+  
+  // Check if we need to reset the effect state
+  if (resetAudi1Effect || strip.getMainSegment().mode != lastEffectMode) {
+    step = 0;
+    phase = 0;
+    lastStep = 0;
+    stepDelay = 50;
+    resetAudi1Effect = false;
+    lastEffectMode = strip.getMainSegment().mode;
+  }
   
   const uint8_t BLOCK_SIZE = 12;
   const uint8_t NUM_BLOCKS = 8;
@@ -74,32 +88,32 @@ static uint16_t mode_greeting1(void) {
   return 10; // Delay between frames (ms)
 }
 
-static const char _data_FX_MODE_GREETING1[] PROGMEM = "Greeting 1@!;Speed;Intensity;Custom1;Custom2;";
+static const char _data_FX_MODE_AUDI1[] PROGMEM = "Audi 1@!;Speed;Intensity;Custom1;Custom2;";
 
 /////////////////////
 //  UserMod Class  //
 /////////////////////
 
-class Greeting1EffectUsermod : public Usermod {
+class Audi1EffectUsermod : public Usermod {
  private:
   bool enabled = true;
   bool buttonPressed = false;
   uint32_t lastButtonPress = 0;
   uint8_t previousEffect = 0;
   bool effectActive = false;
-  uint8_t greeting1EffectId = 255; // Will be set to actual ID after adding effect
+  uint8_t audi1EffectId = 255; // Will be set to actual ID after adding effect
   
   // Button pin configuration
   int buttonPin = 0; // GPIO0 (D3), can be changed
   
  public:
   void setup() override {
-    // Add the Greeting 1 effect and get its actual ID
-    greeting1EffectId = strip.addEffect(255, &mode_greeting1, _data_FX_MODE_GREETING1);
+    // Add the Audi 1 effect and get its actual ID
+    audi1EffectId = strip.addEffect(255, &mode_audi1, _data_FX_MODE_AUDI1);
     
     // Debug: print the actual effect ID
-    DEBUG_PRINT(F("Greeting 1 effect ID: "));
-    DEBUG_PRINTLN(greeting1EffectId);
+    DEBUG_PRINT(F("Audi 1 effect ID: "));
+    DEBUG_PRINTLN(audi1EffectId);
     
     // Setup button pin
     pinMode(buttonPin, INPUT_PULLUP);
@@ -116,8 +130,8 @@ class Greeting1EffectUsermod : public Usermod {
       buttonPressed = true;
       lastButtonPress = millis();
       
-      // Start Greeting 1 effect
-      startGreeting1Effect();
+      // Start Audi 1 effect
+      startAudi1Effect();
     }
     
     // Detect button release (falling edge)
@@ -125,26 +139,41 @@ class Greeting1EffectUsermod : public Usermod {
       buttonPressed = false;
       
       // Stop effect when button is released
-      stopGreeting1Effect();
+      stopAudi1Effect();
+    }
+    
+    // Check if effect mode changed (effect was restarted via app)
+    static uint8_t lastKnownEffectMode = 255;
+    uint8_t currentEffectMode = strip.getMainSegment().mode;
+    if (currentEffectMode != lastKnownEffectMode) {
+      // Effect mode changed
+      if (currentEffectMode == audi1EffectId) {
+        // Our effect is now active, reset the state
+        resetAudi1EffectState();
+      }
+      lastKnownEffectMode = currentEffectMode;
     }
   }
   
-  void startGreeting1Effect() {
+  void startAudi1Effect() {
     if (effectActive) return; // Already active
     
     // Store current effect
     previousEffect = strip.getSegment(0).mode;
     
-    // Activate Greeting 1 effect using the correct ID
-    strip.getSegment(0).setMode(greeting1EffectId);
+    // Reset the effect state before starting
+    resetAudi1EffectState();
+    
+    // Activate Audi 1 effect using the correct ID
+    strip.getSegment(0).setMode(audi1EffectId);
     
     effectActive = true;
     
     // Log the activation
-    DEBUG_PRINTLN(F("Greeting 1 effect activated"));
+    DEBUG_PRINTLN(F("Audi 1 effect activated"));
   }
   
-  void stopGreeting1Effect() {
+  void stopAudi1Effect() {
     if (!effectActive) return;
     
     // Restore previous effect
@@ -153,23 +182,27 @@ class Greeting1EffectUsermod : public Usermod {
     effectActive = false;
     
     // Log the deactivation
-    DEBUG_PRINTLN(F("Greeting 1 effect deactivated"));
+    DEBUG_PRINTLN(F("Audi 1 effect deactivated"));
+  }
+  
+  void resetAudi1EffectState() {
+    resetAudi1Effect = true;
   }
   
   // Handle API requests
   void connected() override {
     // Add API endpoints when WiFi is connected
-    server.on(F("/greeting1"), HTTP_POST, [this](AsyncWebServerRequest *request) {
-      startGreeting1Effect();
-      request->send(200, "application/json", "{\"status\":\"Greeting 1 effect activated\"}");
+    server.on(F("/audi1"), HTTP_POST, [this](AsyncWebServerRequest *request) {
+      startAudi1Effect();
+      request->send(200, "application/json", "{\"status\":\"Audi 1 effect activated\"}");
     });
     
-    server.on(F("/greeting1"), HTTP_DELETE, [this](AsyncWebServerRequest *request) {
-      stopGreeting1Effect();
-      request->send(200, "application/json", "{\"status\":\"Greeting 1 effect deactivated\"}");
+    server.on(F("/audi1"), HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+      stopAudi1Effect();
+      request->send(200, "application/json", "{\"status\":\"Audi 1 effect deactivated\"}");
     });
     
-    server.on(F("/greeting1"), HTTP_GET, [this](AsyncWebServerRequest *request) {
+    server.on(F("/audi1"), HTTP_GET, [this](AsyncWebServerRequest *request) {
       char response[200];
       snprintf(response, sizeof(response), 
               "{\"active\":%s}",
@@ -181,5 +214,5 @@ class Greeting1EffectUsermod : public Usermod {
   uint16_t getId() override { return USERMOD_ID_UNSPECIFIED; }
 };
 
-static Greeting1EffectUsermod greeting1_effect;
-REGISTER_USERMOD(greeting1_effect);
+static Audi1EffectUsermod audi1_effect;
+REGISTER_USERMOD(audi1_effect);

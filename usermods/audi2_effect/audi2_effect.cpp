@@ -1,8 +1,8 @@
 #include "wled.h"
 
-// Greeting 2 Effect: Development from scratch
+// Audi 2 Effect: Development from scratch
 // Stage 1: Simple white fill from start to end in 500ms
-static uint16_t mode_greeting2(void) {
+static uint16_t mode_audi2(void) {
   // Static variables to maintain state between calls
   static uint8_t currentBatch = 0;
   static uint32_t batchStartTime = 0;
@@ -10,13 +10,13 @@ static uint16_t mode_greeting2(void) {
   static uint8_t cycleCount = 0; // Count completed cycles
   
   // Check if we need to reset the effect state
-  extern bool resetGreeting2Effect;
-  if (resetGreeting2Effect) {
+  extern bool resetAudi2Effect;
+  if (resetAudi2Effect) {
     currentBatch = 0;
     batchStartTime = 0;
     lastStep = 0;
     cycleCount = 0;
-    resetGreeting2Effect = false; // Clear the reset flag
+    resetAudi2Effect = false; // Clear the reset flag
   }
   
   // Check if effect mode changed (effect was restarted)
@@ -103,33 +103,33 @@ static uint16_t mode_greeting2(void) {
 }
 
 // Global variables for the effect
-bool resetGreeting2Effect = false; // Flag to reset effect state
-static const char _data_FX_MODE_GREETING2[] PROGMEM = "AAA Greeting 2@!;Speed;Intensity;Custom1;Custom2;";
+bool resetAudi2Effect = false; // Flag to reset effect state
+static const char _data_FX_MODE_AUDI2[] PROGMEM = "Audi 2@!;Speed;Intensity;Custom1;Custom2;";
 
 /////////////////////
 //  UserMod Class  //
 /////////////////////
 
-class Greeting2EffectUsermod : public Usermod {
+class Audi2EffectUsermod : public Usermod {
  private:
   bool enabled = true;
   bool buttonPressed = false;
   uint32_t lastButtonPress = 0;
   uint8_t previousEffect = 0;
   bool effectActive = false;
-  uint8_t greeting2EffectId = 255; // Will be set to actual ID after adding effect
+  uint8_t audi2EffectId = 255; // Will be set to actual ID after adding effect
   
   // Button pin configuration - using GPIO14 (D5) to avoid conflict with D3
   int buttonPin = 14; // GPIO14 (D5)
   
  public:
   void setup() override {
-    // Add the Greeting 2 effect and get its actual ID
-    greeting2EffectId = strip.addEffect(255, &mode_greeting2, _data_FX_MODE_GREETING2);
+    // Add the Audi 2 effect and get its actual ID
+    audi2EffectId = strip.addEffect(255, &mode_audi2, _data_FX_MODE_AUDI2);
     
     // Debug: print the actual effect ID
-    DEBUG_PRINT(F("Greeting 2 effect ID: "));
-    DEBUG_PRINTLN(greeting2EffectId);
+    DEBUG_PRINT(F("Audi 2 effect ID: "));
+    DEBUG_PRINTLN(audi2EffectId);
     
     // Setup button pin
     pinMode(buttonPin, INPUT_PULLUP);
@@ -146,8 +146,8 @@ class Greeting2EffectUsermod : public Usermod {
       buttonPressed = true;
       lastButtonPress = millis();
       
-      // Start Greeting 2 effect
-      startGreeting2Effect();
+      // Start Audi 2 effect
+      startAudi2Effect();
     }
     
     // Detect button release (falling edge)
@@ -155,7 +155,7 @@ class Greeting2EffectUsermod : public Usermod {
       buttonPressed = false;
       
       // Stop effect when button is released
-      stopGreeting2Effect();
+      stopAudi2Effect();
     }
     
     // Check if effect mode changed (effect was restarted via app)
@@ -163,43 +163,43 @@ class Greeting2EffectUsermod : public Usermod {
     uint8_t currentEffectMode = strip.getMainSegment().mode;
     if (currentEffectMode != lastKnownEffectMode) {
       // Effect mode changed
-      if (currentEffectMode == greeting2EffectId) {
+      if (currentEffectMode == audi2EffectId) {
         // Our effect is now active, reset the state
-        resetGreeting2EffectState();
+        resetAudi2EffectState();
       }
       lastKnownEffectMode = currentEffectMode;
     }
   }
   
-  void startGreeting2Effect() {
+  void startAudi2Effect() {
     if (effectActive) return; // Already active
     
     // Store current effect
     previousEffect = strip.getSegment(0).mode;
     
-    // Activate Greeting 2 effect using the correct ID
-    strip.getSegment(0).setMode(greeting2EffectId);
+    // Activate Audi 2 effect using the correct ID
+    strip.getSegment(0).setMode(audi2EffectId);
+    
+    // Reset effect state when starting
+    resetAudi2EffectState();
     
     effectActive = true;
     
-    // Reset effect state when starting
-    resetGreeting2EffectState();
-    
     // Log the activation
-    DEBUG_PRINTLN(F("Greeting 2 effect activated"));
+    DEBUG_PRINTLN(F("Audi 2 effect activated"));
   }
   
   // Reset the effect's static variables
-  void resetGreeting2EffectState() {
-    // We need to reset the static variables in mode_greeting2
+  void resetAudi2EffectState() {
+    // We need to reset the static variables in mode_audi2
     // Since we can't directly access them, we'll use a global flag
-    extern bool resetGreeting2Effect;
-    resetGreeting2Effect = true;
+    extern bool resetAudi2Effect;
+    resetAudi2Effect = true;
   }
   
 
   
-  void stopGreeting2Effect() {
+  void stopAudi2Effect() {
     if (!effectActive) return;
     
     // Restore previous effect
@@ -208,23 +208,23 @@ class Greeting2EffectUsermod : public Usermod {
     effectActive = false;
     
     // Log the deactivation
-    DEBUG_PRINTLN(F("Greeting 2 effect deactivated"));
+    DEBUG_PRINTLN(F("Audi 2 effect deactivated"));
   }
   
   // Handle API requests
   void connected() override {
     // Add API endpoints when WiFi is connected
-    server.on(F("/greeting2"), HTTP_POST, [this](AsyncWebServerRequest *request) {
-      startGreeting2Effect();
-      request->send(200, "application/json", "{\"status\":\"Greeting 2 effect activated\"}");
+    server.on(F("/audi2"), HTTP_POST, [this](AsyncWebServerRequest *request) {
+      startAudi2Effect();
+      request->send(200, "application/json", "{\"status\":\"Audi 2 effect activated\"}");
     });
     
-    server.on(F("/greeting2"), HTTP_DELETE, [this](AsyncWebServerRequest *request) {
-      stopGreeting2Effect();
-      request->send(200, "application/json", "{\"status\":\"Greeting 2 effect deactivated\"}");
+    server.on(F("/audi2"), HTTP_DELETE, [this](AsyncWebServerRequest *request) {
+      stopAudi2Effect();
+      request->send(200, "application/json", "{\"status\":\"Audi 2 effect deactivated\"}");
     });
     
-    server.on(F("/greeting2"), HTTP_GET, [this](AsyncWebServerRequest *request) {
+    server.on(F("/audi2"), HTTP_GET, [this](AsyncWebServerRequest *request) {
       char response[200];
       snprintf(response, sizeof(response), 
               "{\"active\":%s}",
@@ -236,5 +236,5 @@ class Greeting2EffectUsermod : public Usermod {
   uint16_t getId() override { return USERMOD_ID_UNSPECIFIED; }
 };
 
-static Greeting2EffectUsermod greeting2_effect;
-REGISTER_USERMOD(greeting2_effect);
+static Audi2EffectUsermod audi2_effect;
+REGISTER_USERMOD(audi2_effect);
