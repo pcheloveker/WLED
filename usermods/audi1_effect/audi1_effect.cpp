@@ -1,47 +1,82 @@
 #include "wled.h"
 
-// Audi 1 Effect: Simplified Audi-style block animation
 // Global flag to reset the effect state
 bool resetAudi1Effect = false;
 
+// Audi 1 Effect: Original Audi-style block animation with wave brightness
 static uint16_t mode_audi1(void) {
+  static uint8_t phase = 0; // 0: moving blocks, 1: wave brightness, 2: final state
   static uint16_t step = 0;
-  static uint8_t phase = 0; // 0: moving blocks, 1: wave brightness
   static uint32_t lastStep = 0;
-  static uint32_t stepDelay = 50; // Default delay
+  static uint32_t stepDelay = 0;
+  static uint8_t currentBlock = 0;
+  static uint16_t blockEnd = 0;
+  static uint16_t blockStart = 0;
+  static uint16_t target = 0;
   static uint8_t lastEffectMode = 255;
   
   // Check if we need to reset the effect state
+  extern bool resetAudi1Effect;
   if (resetAudi1Effect || strip.getMainSegment().mode != lastEffectMode) {
-    step = 0;
     phase = 0;
+    step = 0;
     lastStep = 0;
-    stepDelay = 50;
+    stepDelay = 0;
+    currentBlock = 0;
+    blockEnd = SEGLEN;
+    blockStart = 0;
+    target = 0;
     resetAudi1Effect = false;
     lastEffectMode = strip.getMainSegment().mode;
   }
   
   const uint8_t BLOCK_SIZE = 12;
-  const uint8_t NUM_BLOCKS = 8;
+  const uint8_t NUM_BLOCKS = SEGLEN / BLOCK_SIZE;
   
-  // Color ~4000K
+  // Color ~4000K (warm white)
   uint32_t blockColor = SEGMENT.color_from_palette(0, false, true, 0);
-  if (SEGMENT.palette == 0) blockColor = SEGMENT.colors[0];
+  if (SEGMENT.palette == 0) {
+    // Custom warm white color if no palette
+    blockColor = (255 << 16) | (241 << 8) | 224; // RGB(255, 241, 224) ~4000K
+  }
+  
+  // Configuration
+  const uint16_t MOVE_TOTAL_DURATION = 2000;  // 2 seconds for block movement
+  const uint16_t WAVE_TOTAL_DURATION = 1000;  // 1 second for wave
+  const uint8_t INITIAL_BRIGHTNESS = 120;     // 50% brightness
   
   if (phase == 0) {
-    // Moving blocks phase - simplified
-    if (step < SEGLEN) {
-      if (strip.now - lastStep >= stepDelay) {
-        SEGMENT.fadeToBlackBy(25);
+    // Phase 0: Moving blocks from right to left
+    if (currentBlock < NUM_BLOCKS) {
+      if (step == 0) {
+        // Initialize this block
+        blockEnd = SEGLEN - (currentBlock * BLOCK_SIZE);
+        blockStart = 0;
+        target = blockEnd - BLOCK_SIZE;
         
-        // Calculate which block we're on
-        uint8_t currentBlock = step / BLOCK_SIZE;
-        if (currentBlock < NUM_BLOCKS) {
-          // Draw the current block
-          uint16_t blockStart = step;
+        // Calculate step delay for smooth movement
+        uint16_t totalSteps = target - blockStart + 1;
+        stepDelay = MOVE_TOTAL_DURATION / (NUM_BLOCKS * totalSteps);
+        
+        // Clear all LEDs
+        SEGMENT.fadeToBlackBy(255);
+      }
+      
+      if (strip.now - lastStep >= stepDelay) {
+        // Clear previous frame
+        SEGMENT.fadeToBlackBy(255);
+        
+        // Draw fixed blocks on the right
+        for (uint16_t j = blockEnd; j < SEGLEN; j++) {
+          SEGMENT.setPixelColor(j, blockColor);
+        }
+        
+        // Draw moving block
+        if (step <= target - blockStart) {
           for (uint8_t k = 0; k < BLOCK_SIZE; k++) {
-            if (blockStart + k < SEGLEN) {
-              SEGMENT.setPixelColor(blockStart + k, blockColor);
+            uint16_t pixelIndex = blockStart + step + k;
+            if (pixelIndex < SEGLEN) {
+              SEGMENT.setPixelColor(pixelIndex, blockColor);
             }
           }
         }
@@ -49,25 +84,37 @@ static uint16_t mode_audi1(void) {
         step++;
         lastStep = strip.now;
         
-        // Check if all blocks are placed
-        if (step >= NUM_BLOCKS * BLOCK_SIZE) {
-          phase = 1;
-          step = SEGLEN - 1;
-          stepDelay = 20;
+        // Check if this block is complete
+        if (step > target - blockStart) {
+          // Move to next block
+          currentBlock++;
+          step = 0;
         }
       }
+    } else {
+      // All blocks completed, move to wave phase
+      phase = 1;
+      step = SEGLEN - 1;
+      lastStep = strip.now;
+      stepDelay = WAVE_TOTAL_DURATION / SEGLEN;
     }
-  } else {
-    // Wave brightness phase
+    
+  } else if (phase == 1) {
+    // Phase 1: Wave brightness from end to start
     if (step >= 0 && strip.now - lastStep >= stepDelay) {
+      // Update all LEDs
       for (uint16_t j = 0; j < SEGLEN; j++) {
         if (j >= step) {
+          // Full brightness for LEDs >= current step
           SEGMENT.setPixelColor(j, blockColor);
         } else {
-          SEGMENT.setPixelColor(j, blockColor);
-          // Dim the color by reducing brightness
-          uint32_t dimmedColor = SEGMENT.getPixelColor(j);
-          dimmedColor = (dimmedColor >> 1) & 0x7F7F7F; // Reduce brightness by half
+          // Dimmed brightness for LEDs < current step
+          uint32_t dimmedColor = blockColor;
+          // Reduce brightness to INITIAL_BRIGHTNESS level
+          uint8_t r = ((dimmedColor >> 16) & 0xFF) * INITIAL_BRIGHTNESS / 255;
+          uint8_t g = ((dimmedColor >> 8) & 0xFF) * INITIAL_BRIGHTNESS / 255;
+          uint8_t b = (dimmedColor & 0xFF) * INITIAL_BRIGHTNESS / 255;
+          dimmedColor = (r << 16) | (g << 8) | b;
           SEGMENT.setPixelColor(j, dimmedColor);
         }
       }
@@ -76,16 +123,27 @@ static uint16_t mode_audi1(void) {
       lastStep = strip.now;
       
       if (step < 0) {
-        // Effect complete, keep all LEDs at full brightness
-        for (uint16_t i = 0; i < SEGLEN; i++) {
-          SEGMENT.setPixelColor(i, blockColor);
-        }
-        return 1000; // Long delay to keep effect visible
+        // Wave complete, move to final state
+        phase = 2;
+        step = 0;
       }
     }
+    
+  } else if (phase == 2) {
+    // Phase 2: Final state - all LEDs at full brightness
+    if (step == 0) {
+      // Set all LEDs to full brightness
+      for (uint16_t i = 0; i < SEGLEN; i++) {
+        SEGMENT.setPixelColor(i, blockColor);
+      }
+      step = 1;
+    }
+    
+    // Keep effect visible for a long time
+    return 1000; // 1 second delay
   }
   
-  return 10; // Delay between frames (ms)
+  return 10; // Default delay between frames
 }
 
 static const char _data_FX_MODE_AUDI1[] PROGMEM = "Audi 1@!;Speed;Intensity;Custom1;Custom2;";
