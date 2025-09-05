@@ -7,11 +7,23 @@ bool resetAudi3Effect = false;
 static uint16_t mode_audi3(void) {
   // Check if we need to reset the effect state
   extern bool resetAudi3Effect;
-  if (resetAudi3Effect || SEGENV.call == 0) {
+  static uint32_t lastResetTime = 0;
+  static bool effectInitialized = false;
+  
+  if (resetAudi3Effect || SEGENV.call == 0 || !effectInitialized) {
     SEGENV.step = 0;        // not used in new approach, but keep for compatibility
     SEGENV.aux0 = 0;        // not used in new approach, but keep for compatibility
     SEGENV.aux1 = 0;        // not used in new approach, but keep for compatibility
     resetAudi3Effect = false;
+    effectInitialized = true;
+    lastResetTime = strip.now;
+    
+    // Force complete strip cleanup to remove artifacts from previous effects
+    SEGMENT.fadeToBlackBy(255);
+    // Additional cleanup - set all pixels to black explicitly
+    for (uint16_t i = 0; i < SEGLEN; i++) {
+      SEGMENT.setPixelColor(i, 0);
+    }
   }
   
   const uint8_t BLOCK_SIZE = 12;
@@ -32,10 +44,32 @@ static uint16_t mode_audi3(void) {
   uint32_t totalDuration = 6000; // 6 seconds total
   uint32_t elapsed = strip.now % totalDuration;
   
+  // Clear all LEDs at the start of each complete cycle (when elapsed == 0)
+  if (elapsed == 0) {
+    SEGMENT.fadeToBlackBy(255);
+    for (uint16_t i = 0; i < SEGLEN; i++) {
+      SEGMENT.setPixelColor(i, 0);
+    }
+    return 100; // Longer delay at the start of each cycle
+  }
+  
   // Phase 0: Audi2 effect (reversed - from end to start) - 2 cycles
   if (elapsed < 2000) {
     uint32_t audi2Progress = elapsed % 1000; // Each cycle is 1000ms
     uint8_t cycle = elapsed / 1000; // 0 or 1
+    
+    // Clear all LEDs at the start of each audi2 cycle (but not at elapsed == 0, already cleared above)
+    if (audi2Progress == 0 && elapsed > 0) {
+      // Multiple cleanup methods to ensure complete strip reset
+      SEGMENT.fadeToBlackBy(255);
+      for (uint16_t i = 0; i < SEGLEN; i++) {
+        SEGMENT.setPixelColor(i, 0);
+      }
+      // Additional delay to ensure cleanup is processed
+      if (cycle > 0) {
+        return 50; // Small delay between cycles
+      }
+    }
     
     // Calculate position from end to start (reversed audi2)
     uint16_t currentPosition = SEGLEN - 1 - (audi2Progress * SEGLEN) / 1000;
@@ -76,14 +110,18 @@ static uint16_t mode_audi3(void) {
       }
     }
     
-    // Clear all LEDs between cycles
-    if (audi2Progress == 0 && cycle > 0) {
-      SEGMENT.fadeToBlackBy(255);
-    }
-    
   } else {
     // Phase 1: Audi3 effect (original audi effect) - starts after 2000ms
     uint32_t audi3Elapsed = elapsed - 2000; // 0-4000ms
+    
+    // Clear all LEDs at the start of audi3 effect with multiple cleanup methods
+    if (audi3Elapsed == 0) {
+      // Multiple cleanup methods to ensure complete strip reset
+      SEGMENT.fadeToBlackBy(255);
+      for (uint16_t i = 0; i < SEGLEN; i++) {
+        SEGMENT.setPixelColor(i, 0);
+      }
+    }
     
     if (audi3Elapsed < 3000) {
       // Phase 1a: Moving blocks from right to left (first 3000ms of audi3)
@@ -99,8 +137,11 @@ static uint16_t mode_audi3(void) {
       uint32_t blockProgress_ms = audi3Elapsed - blockStartTime;
       uint32_t blockDuration = blockEndTime - blockStartTime;
     
-    // Clear all LEDs
-    SEGMENT.fadeToBlackBy(255);
+          // Clear all LEDs with multiple cleanup methods
+      SEGMENT.fadeToBlackBy(255);
+      for (uint16_t i = 0; i < SEGLEN; i++) {
+        SEGMENT.setPixelColor(i, 0);
+      }
     
     // Draw fixed blocks on the right
     uint16_t blockEnd = SEGLEN - (currentBlock * BLOCK_SIZE);
