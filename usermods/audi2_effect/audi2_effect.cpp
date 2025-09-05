@@ -10,6 +10,15 @@ static uint16_t mode_audi2(void) {
   static uint8_t cycleCount = 0;
   static uint8_t lastEffectMode = 255;
   
+  // Audi1 phases variables
+  static uint8_t audi1Phase = 0;
+  static uint8_t currentBlock = 0;
+  static uint16_t step = 0;
+  static uint16_t blockEnd = 0;
+  static uint16_t blockStart = 0;
+  static uint16_t target = 0;
+  static uint32_t stepDelay = 0;
+  
   // Check if we need to reset the effect state
   if (resetAudi2Effect || strip.getMainSegment().mode != lastEffectMode) {
     currentPosition = 0;
@@ -18,22 +27,74 @@ static uint16_t mode_audi2(void) {
     resetAudi2Effect = false;
     lastEffectMode = strip.getMainSegment().mode;
     
+    // Reset Audi1 phase variables
+    audi1Phase = 0;
+    currentBlock = 0;
+    step = 0;
+    blockEnd = 0;
+    blockStart = 0;
+    target = 0;
+    stepDelay = 0;
+    
     // Clear all LEDs when starting/resetting the effect
     SEGMENT.fadeToBlackBy(255);
   }
   
   const uint8_t MAX_CYCLES = 2; // Effect runs only 2 times
-  const uint16_t FRAME_DELAY = 1; // 1ms between frames for maximum speed
   
-  // Check if it's time to update
-  if (strip.now - lastStep >= FRAME_DELAY) {
-    
-    // Check if we should stop the effect
-    if (cycleCount >= MAX_CYCLES) {
-      // Effect completed, turn off all LEDs
-      SEGMENT.fadeToBlackBy(255);
-      return 0;
+  // Audi1 effect constants
+  const uint8_t BLOCK_SIZE = 12;
+  const uint8_t NUM_BLOCKS = SEGLEN / BLOCK_SIZE;
+  const uint16_t MOVE_TOTAL_DURATION = 2000;  // 2 seconds for block movement
+  const uint16_t WAVE_TOTAL_DURATION = 1000;  // 1 second for wave
+  const uint8_t INITIAL_BRIGHTNESS = 120;     // 50% brightness
+  
+  // Always update - remove timing restriction for debugging
+  // if (strip.now - lastStep >= FRAME_DELAY) {
+  
+  // Debug: show current state every frame
+  static uint32_t lastDebugTime = 0;
+  if (strip.now - lastDebugTime >= 1000) { // Print debug every second
+    DEBUG_PRINT(F("State: cycleCount="));
+    DEBUG_PRINT(cycleCount);
+    DEBUG_PRINT(F(", MAX_CYCLES="));
+    DEBUG_PRINT(MAX_CYCLES);
+    DEBUG_PRINT(F(", audi1Phase="));
+    DEBUG_PRINT(audi1Phase);
+    DEBUG_PRINT(F(", currentPosition="));
+    DEBUG_PRINTLN(currentPosition);
+    lastDebugTime = strip.now;
+  }
+  
+  // Check if we should stop the effect
+  if (cycleCount >= MAX_CYCLES) {
+    // Effect completed, turn off all LEDs
+    SEGMENT.fadeToBlackBy(255);
+    return 0;
+  }
+  
+  // Check if we're still in Audi2 cycles or should start Audi1 phases
+  if (cycleCount < MAX_CYCLES) {
+    // Debug: show current state
+    static uint8_t lastDebugCycle = 255;
+    if (cycleCount != lastDebugCycle) {
+      DEBUG_PRINT(F("Current cycle: "));
+      DEBUG_PRINT(cycleCount);
+      DEBUG_PRINT(F(" / "));
+      DEBUG_PRINTLN(MAX_CYCLES);
+      lastDebugCycle = cycleCount;
     }
+    
+    // Force transition to Audi1 after too many frames (safety mechanism)
+    static uint32_t frameCount = 0;
+    frameCount++;
+    if (frameCount > 1000) { // After 1000 frames, force transition
+      DEBUG_PRINTLN(F("Safety: forcing transition to Audi1 after too many frames"));
+      cycleCount = MAX_CYCLES;
+      frameCount = 0;
+    }
+    
+    // Audi2 effect - moving wave with brightening tail
     
     // Create brightening effect (opposite to fadeToBlackBy)
     // This makes the tail become brighter over time
@@ -67,8 +128,9 @@ static uint16_t mode_audi2(void) {
       SEGMENT.setPixelColor(currentPosition, orangeColor);
       
       // Also light up the next LED if available
-      if (currentPosition + 1 < SEGLEN) {
-        SEGMENT.setPixelColor(currentPosition + 1, orangeColor);
+      uint16_t nextPosition = currentPosition + 1;
+      if (nextPosition < SEGLEN) {
+        SEGMENT.setPixelColor(nextPosition, orangeColor);
       }
     }
     
@@ -82,16 +144,144 @@ static uint16_t mode_audi2(void) {
       currentPosition = 0;
       cycleCount++;
       
-      // Clear all LEDs for next cycle
+      // Debug: print cycle completion
+      DEBUG_PRINT(F("Audi2 cycle "));
+      DEBUG_PRINT(cycleCount);
+      DEBUG_PRINTLN(F(" completed"));
+      
+      // Clear all LEDs for next cycle or transition
       SEGMENT.fadeToBlackBy(255);
       
-      // Add 200ms delay before next cycle
-      return 200;
+      if (cycleCount < MAX_CYCLES) {
+        // Continue with next Audi2 cycle
+        return 200; // 200ms delay before next cycle
+      } else {
+        // All Audi2 cycles completed, start Audi1 phases
+        DEBUG_PRINTLN(F("All Audi2 cycles completed, starting Audi1"));
+        return 100; // Short delay before starting Audi1
+      }
     }
+  
+  } else {
+    // Audi1 phases - after completing 2 Audi2 cycles
+    
+    // Debug: print phase transition
+    static bool phaseTransitionPrinted = false;
+    if (!phaseTransitionPrinted) {
+      DEBUG_PRINTLN(F("Transitioning to Audi1 phases"));
+      phaseTransitionPrinted = true;
+    }
+    
+    // Color ~4000K (warm white) for Audi1
+    uint32_t blockColor = SEGMENT.color_from_palette(0, false, true, 0);
+    if (SEGMENT.palette == 0) {
+      blockColor = (255 << 16) | (241 << 8) | 224; // RGB(255, 241, 224) ~4000K
+    }
+    
+    if (audi1Phase == 0) {
+        // Phase 0: Moving blocks from right to left
+        DEBUG_PRINTLN(F("Audi1 Phase 0: Moving blocks"));
+        if (currentBlock < NUM_BLOCKS) {
+          if (step == 0) {
+            // Initialize this block
+            blockEnd = SEGLEN - (currentBlock * BLOCK_SIZE);
+            blockStart = 0;
+            target = blockEnd - BLOCK_SIZE;
+            
+            // Calculate step delay for smooth movement
+            uint16_t totalSteps = target - blockStart + 1;
+            stepDelay = MOVE_TOTAL_DURATION / (NUM_BLOCKS * totalSteps);
+            
+            // Clear all LEDs
+            SEGMENT.fadeToBlackBy(255);
+          }
+          
+          if (strip.now - lastStep >= stepDelay) {
+            // Clear previous frame
+            SEGMENT.fadeToBlackBy(255);
+            
+            // Draw fixed blocks on the right
+            for (uint16_t j = blockEnd; j < SEGLEN; j++) {
+              SEGMENT.setPixelColor(j, blockColor);
+            }
+            
+            // Draw moving block
+            if (step <= target - blockStart) {
+              for (uint8_t k = 0; k < BLOCK_SIZE; k++) {
+                uint16_t pixelIndex = blockStart + step + k;
+                if (pixelIndex < SEGLEN) {
+                  SEGMENT.setPixelColor(pixelIndex, blockColor);
+                }
+              }
+            }
+            
+            step++;
+            lastStep = strip.now;
+            
+            // Check if this block is complete
+            if (step > target - blockStart) {
+              // Move to next block
+              currentBlock++;
+              step = 0;
+            }
+          }
+        } else {
+          // All blocks completed, move to wave phase
+          audi1Phase = 1;
+          step = SEGLEN - 1;
+          lastStep = strip.now;
+          stepDelay = WAVE_TOTAL_DURATION / SEGLEN;
+        }
+        
+      } else if (audi1Phase == 1) {
+        // Phase 1: Wave brightness from end to start
+        if (step >= 0 && strip.now - lastStep >= stepDelay) {
+          // Update all LEDs
+          for (uint16_t j = 0; j < SEGLEN; j++) {
+            if (j >= step) {
+              // Full brightness for LEDs >= current step
+              SEGMENT.setPixelColor(j, blockColor);
+            } else {
+              // Dimmed brightness for LEDs < current step
+              uint32_t dimmedColor = blockColor;
+              // Reduce brightness to INITIAL_BRIGHTNESS level
+              uint8_t r = ((dimmedColor >> 16) & 0xFF) * INITIAL_BRIGHTNESS / 255;
+              uint8_t g = ((dimmedColor >> 8) & 0xFF) * INITIAL_BRIGHTNESS / 255;
+              uint8_t b = (dimmedColor & 0xFF) * INITIAL_BRIGHTNESS / 255;
+              dimmedColor = (r << 16) | (g << 8) | b;
+              SEGMENT.setPixelColor(j, dimmedColor);
+            }
+          }
+          
+          step--;
+          lastStep = strip.now;
+          
+          if (step < 0) {
+            // Wave complete, move to final state
+            audi1Phase = 2;
+            step = 0;
+          }
+        }
+        
+      } else if (audi1Phase == 2) {
+        // Phase 2: Final state - all LEDs at full brightness
+        if (step == 0) {
+          // Set all LEDs to full brightness
+          for (uint16_t i = 0; i < SEGLEN; i++) {
+            SEGMENT.setPixelColor(i, blockColor);
+          }
+          step = 1;
+        }
+        
+        // Keep effect visible for a long time
+        return 1000; // 1 second delay
+      }
+    }
+    // Default return for smooth animation
+    return 10; // Small delay between frames
   }
   
-  return 0; // No additional delay - timing controlled by FRAME_DELAY
-}
+  
 
 static const char _data_FX_MODE_AUDI2[] PROGMEM = "Audi 2@!;Speed;Intensity;Custom1;Custom2;";
 
