@@ -28,22 +28,76 @@ static uint16_t mode_audi3(void) {
   const uint8_t INITIAL_BRIGHTNESS = 120;     // 50% brightness
   
   // Use WLED timing system - calculate progress based on strip.now
-  uint32_t totalDuration = 4000; // 4 seconds total (3000ms blocks + 1000ms wave)
+  // Total duration: 2 cycles of audi2 effect (2000ms) + audi3 effect (4000ms) = 6000ms
+  uint32_t totalDuration = 6000; // 6 seconds total
   uint32_t elapsed = strip.now % totalDuration;
   
-  if (elapsed < 3000) {
-    // Phase 0: Moving blocks from right to left (first 3000ms)
-    uint32_t blockProgress = elapsed * 1000 / 3000; // 0-1000ms equivalent
+  // Phase 0: Audi2 effect (reversed - from end to start) - 2 cycles
+  if (elapsed < 2000) {
+    uint32_t audi2Progress = elapsed % 1000; // Each cycle is 1000ms
+    uint8_t cycle = elapsed / 1000; // 0 or 1
     
-    // Calculate which block we're currently working on
-    uint8_t currentBlock = (blockProgress * NUM_BLOCKS) / 1000;
-    if (currentBlock >= NUM_BLOCKS) currentBlock = NUM_BLOCKS - 1;
+    // Calculate position from end to start (reversed audi2)
+    uint16_t currentPosition = SEGLEN - 1 - (audi2Progress * SEGLEN) / 1000;
     
-    // Calculate progress within current block
-    uint32_t blockStartTime = (currentBlock * 3000) / NUM_BLOCKS;
-    uint32_t blockEndTime = ((currentBlock + 1) * 3000) / NUM_BLOCKS;
-    uint32_t blockProgress_ms = elapsed - blockStartTime;
-    uint32_t blockDuration = blockEndTime - blockStartTime;
+    // Create brightening effect for existing pixels
+    for (uint16_t i = 0; i < SEGLEN; i++) {
+      uint32_t currentColor = SEGMENT.getPixelColor(i);
+      if (currentColor != 0) {
+        // Increase brightness of existing pixels
+        uint8_t r = (currentColor >> 16) & 0xFF;
+        uint8_t g = (currentColor >> 8) & 0xFF;
+        uint8_t b = currentColor & 0xFF;
+        
+        // Brighten by reducing the "darkness"
+        r = r + ((255 - r) * 40 / 255);
+        g = g + ((255 - g) * 40 / 255);
+        b = b + ((255 - b) * 40 / 255);
+        
+        // Ensure we don't exceed 255
+        if (r > 255) r = 255;
+        if (g > 255) g = 255;
+        if (b > 255) b = 255;
+        
+        uint32_t brightenedColor = (r << 16) | (g << 8) | b;
+        SEGMENT.setPixelColor(i, brightenedColor);
+      }
+    }
+    
+    // Add new orange pixels at current position (from end to start)
+    if (currentPosition < SEGLEN) {
+      // Create orange color with full brightness
+      uint32_t orangeColor = (0xFF << 16) | (0x80 << 8) | 0x00; // RGB(255, 128, 0)
+      SEGMENT.setPixelColor(currentPosition, orangeColor);
+      
+      // Also light up the previous LED if available
+      if (currentPosition > 0) {
+        SEGMENT.setPixelColor(currentPosition - 1, orangeColor);
+      }
+    }
+    
+    // Clear all LEDs between cycles
+    if (audi2Progress == 0 && cycle > 0) {
+      SEGMENT.fadeToBlackBy(255);
+    }
+    
+  } else {
+    // Phase 1: Audi3 effect (original audi effect) - starts after 2000ms
+    uint32_t audi3Elapsed = elapsed - 2000; // 0-4000ms
+    
+    if (audi3Elapsed < 3000) {
+      // Phase 1a: Moving blocks from right to left (first 3000ms of audi3)
+      uint32_t blockProgress = audi3Elapsed * 1000 / 3000; // 0-1000ms equivalent
+      
+      // Calculate which block we're currently working on
+      uint8_t currentBlock = (blockProgress * NUM_BLOCKS) / 1000;
+      if (currentBlock >= NUM_BLOCKS) currentBlock = NUM_BLOCKS - 1;
+      
+      // Calculate progress within current block
+      uint32_t blockStartTime = (currentBlock * 3000) / NUM_BLOCKS;
+      uint32_t blockEndTime = ((currentBlock + 1) * 3000) / NUM_BLOCKS;
+      uint32_t blockProgress_ms = audi3Elapsed - blockStartTime;
+      uint32_t blockDuration = blockEndTime - blockStartTime;
     
     // Clear all LEDs
     SEGMENT.fadeToBlackBy(255);
@@ -65,10 +119,10 @@ static uint16_t mode_audi3(void) {
       }
     }
     
-  } else if (elapsed < 4000) {
-    // Phase 1: Wave brightness from end to start (3000-4000ms)
-    uint32_t waveProgress = elapsed - 3000; // 0-1000ms
-    uint16_t waveStep = SEGLEN - 1 - (waveProgress * SEGLEN) / 1000;
+    } else if (audi3Elapsed < 4000) {
+      // Phase 1b: Wave brightness from end to start (3000-4000ms of audi3)
+      uint32_t waveProgress = audi3Elapsed - 3000; // 0-1000ms
+      uint16_t waveStep = SEGLEN - 1 - (waveProgress * SEGLEN) / 1000;
     
     // Update all LEDs
     for (uint16_t j = 0; j < SEGLEN; j++) {
@@ -86,10 +140,11 @@ static uint16_t mode_audi3(void) {
       }
     }
     
-  } else {
-    // Phase 2: Final state - all LEDs at full brightness
-    for (uint16_t i = 0; i < SEGLEN; i++) {
-      SEGMENT.setPixelColor(i, blockColor);
+    } else {
+      // Phase 1c: Final state - all LEDs at full brightness
+      for (uint16_t i = 0; i < SEGLEN; i++) {
+        SEGMENT.setPixelColor(i, blockColor);
+      }
     }
   }
   
