@@ -16,17 +16,18 @@ static uint16_t mode_police_flash(void) {
   
   // Colors: red and blue
   uint32_t colors[] = {RED, BLUE};
-  uint32_t currentColor = colors[colorIndex];
+  uint32_t leftColor = colors[colorIndex];
+  uint32_t rightColor = colors[(colorIndex + 1) % 2]; // Opposite color
   
   SEGMENT.fadeToBlackBy(25);
 
   if (direction == 1) {
     // Movement towards center
     for (int16_t i = leftPos; i < leftPos + 10; i++) {
-      if ((uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, currentColor);
+      if ((uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, leftColor);
     }
     for (int16_t i = rightPos; i > rightPos - 10; i--) {
-      if (i >= 0 && (uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, currentColor);
+      if (i >= 0 && (uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, rightColor);
     }
 
     leftPos++;
@@ -38,10 +39,10 @@ static uint16_t mode_police_flash(void) {
   } else {
     // Return to edges
     for (int16_t i = leftPos; i > leftPos - 10; i--) {
-      if (i >= 0 && (uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, currentColor);
+      if (i >= 0 && (uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, leftColor);
     }
     for (int16_t i = rightPos; i < rightPos + 10; i++) {
-      if ((uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, currentColor);
+      if ((uint32_t)i < SEGLEN) SEGMENT.setPixelColor((uint16_t)i, rightColor);
     }
 
     leftPos--;
