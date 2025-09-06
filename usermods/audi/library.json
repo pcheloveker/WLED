@@ -1,0 +1,6 @@
+{
+  "name": "audi",
+  "build": {
+    "libArchive": false
+  }
+}

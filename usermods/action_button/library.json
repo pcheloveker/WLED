@@ -1,0 +1,6 @@
+{
+  "name": "action_button",
+  "build": {
+    "libArchive": false
+  }
+}
