@@ -44,6 +44,7 @@ private:
   uint32_t lastActiveColor = 0xFFFFFF;
   bool lastActiveStateOn = false;
   uint8_t lastActiveBri = 0;
+  uint8_t lastActiveBriWhenOn = 128; // Яркость когда лента была включена
   
   // Состояние кнопки
   bool buttonPressed = false;
@@ -62,7 +63,7 @@ private:
     // Игнорируем события, которые мы сами генерируем
     if (ignoreNextStateChange) {
       ignoreNextStateChange = false;
-      // Игнорируем собственное событие
+      Serial.printf("%s: Ignoring state change (our own event)\n", getTimestamp().c_str());
       return;
     }
     
@@ -80,7 +81,16 @@ private:
           lastActiveStateOn = bri > 0;
           lastActiveBri = bri;
           
-          // Состояние отслежено (логирование убрано для производительности)
+          // Сохраняем яркость когда лента была включена
+          if (bri > 0) {
+            lastActiveBriWhenOn = bri;
+          }
+          
+          Serial.printf("%s: Tracked state: on=%s, bri=%d, effect=%d\n",
+                        getTimestamp().c_str(), lastActiveStateOn ? "true" : "false",
+                        lastActiveBri, lastActiveEffect);
+        } else {
+          Serial.printf("%s: Ignoring our own effect (preset 'go')\n", getTimestamp().c_str());
         }
         break;
       }
@@ -121,15 +131,17 @@ private:
   void restoreStateWithSchedule() {
     bool shouldBeOn = shouldBeOnBySchedule();
     
-    // Восстанавливаем состояние с учетом расписания
+    Serial.printf("%s: Restore: shouldBeOn=%s, lastActiveStateOn=%s\n", 
+                  getTimestamp().c_str(), shouldBeOn ? "true" : "false", 
+                  lastActiveStateOn ? "true" : "false");
     
     // Устанавливаем флаги игнорирования для следующих событий
     ignoreNextStateChange = true;
     ignoreNextPowerChange = true;
     
     if (shouldBeOn && lastActiveStateOn) {
-      // Восстанавливаем предыдущее состояние
-      bri = lastActiveBri;
+      // Восстанавливаем предыдущее состояние с правильной яркостью
+      bri = lastActiveBriWhenOn;
       
       // Восстанавливаем параметры эффекта для всех сегментов
       for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
@@ -144,19 +156,26 @@ private:
       }
       
       stateChanged = true;
-      
-      // Состояние восстановлено (логирование убрано для производительности)
+      Serial.printf("%s: Restored previous state: effect=%d\n", getTimestamp().c_str(), 
+                    lastActiveEffect);
     } else {
-      // Выключаем свет
-      bri = 0;
+      // Правильно выключаем свет используя WLED API (как в toggleOnOff)
+      if (bri != 0) {
+        briLast = bri;  // Сохраняем текущую яркость
+        bri = 0;        // Устанавливаем яркость в 0
+        stateChanged = true;
+      }
       
-      // Принудительно очищаем все пиксели
-      strip.fill(BLACK);
-      strip.show();
+      Serial.printf("%s: Turned off light\n", getTimestamp().c_str());
       
-      stateChanged = true;
-      
-      // Свет выключен (логирование убрано для производительности)
+      // Затем переключаем эффект на Solid (0) для всех сегментов, но НЕ включаем ленту
+      for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
+        Segment& seg = strip.getSegment(s);
+        if (seg.isActive()) {
+          seg.setMode(0); // Solid effect
+          seg.setColor(0, BLACK);
+        }
+      }
     }
   }
   
@@ -174,7 +193,7 @@ private:
       case ActionButtonEvent::BUTTON_RELEASED:
         Serial.printf("%s: EVENT: Button released\n", getTimestamp().c_str());
         
-        // Восстанавливаем состояние
+        Serial.printf("%s: Restoring previous state\n", getTimestamp().c_str());
         restoreStateWithSchedule();
         actionPresetActive = false;
         
@@ -192,11 +211,9 @@ private:
   void onStateChange(uint8_t mode) override {
     if (!enabled) return;
     
-    // Отслеживаем изменения состояния только если кнопка не нажата
-    if (!buttonPressed) {
-      trackStateChange();
-      trackPowerChange();
-    }
+    // Всегда отслеживаем изменения состояния
+    trackStateChange();
+    trackPowerChange();
   }
   
   // Отслеживание изменений яркости (включения/выключения)
@@ -204,15 +221,18 @@ private:
     // Игнорируем события, которые мы сами генерируем
     if (ignoreNextPowerChange) {
       ignoreNextPowerChange = false;
-      // Игнорируем собственное событие
+      Serial.printf("%s: Ignoring power change (our own event)\n", getTimestamp().c_str());
       return;
     }
     
-    // Обновляем состояние включения/выключения
-    bool currentStateOn = bri > 0;
-    if (currentStateOn != lastActiveStateOn) {
-      lastActiveStateOn = currentStateOn;
-      // Состояние питания изменено (логирование убрано для производительности)
+    // Обновляем состояние включения/выключения только если кнопка не нажата И эффект не активен
+    if (!buttonPressed && !actionPresetActive) {
+      bool currentStateOn = bri > 0;
+      if (currentStateOn != lastActiveStateOn) {
+        lastActiveStateOn = currentStateOn;
+        Serial.printf("%s: Power state changed: %s\n", getTimestamp().c_str(), 
+                      currentStateOn ? "ON" : "OFF");
+      }
     }
   }
   
@@ -243,9 +263,16 @@ private:
   void activateActionPreset() {
     if (actionPresetActive) return;
     
+    // Сохраняем текущее состояние питания ПЕРЕД активацией пресета
+    bool wasOnBeforePreset = bri > 0;
+    Serial.printf("%s: Saving power state before preset: %s (bri=%d)\n", getTimestamp().c_str(), 
+                  wasOnBeforePreset ? "ON" : "OFF", bri);
+    
     // Проверяем и активируем пресет
     uint8_t presetId = findPresetByLabel(actionPresetLabel);
     if (presetId > 0) {
+      Serial.printf("%s: Activating preset %d\n", getTimestamp().c_str(), presetId);
+      
       // Устанавливаем флаги игнорирования для следующих событий
       ignoreNextStateChange = true;
       ignoreNextPowerChange = true;
@@ -253,6 +280,13 @@ private:
       ::applyPreset(presetId, CALL_MODE_BUTTON);
       delay(100);
       actionPresetActive = true;
+      
+      // Сохраняем состояние питания, которое было ДО активации пресета
+      lastActiveStateOn = wasOnBeforePreset;
+      Serial.printf("%s: Preset activated, saved power state: %s\n", getTimestamp().c_str(), 
+                    lastActiveStateOn ? "ON" : "OFF");
+    } else {
+      Serial.printf("%s: ERROR: Preset '%s' not found\n", getTimestamp().c_str(), actionPresetLabel);
     }
   }
   
