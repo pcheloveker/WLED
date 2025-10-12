@@ -46,6 +46,11 @@ private:
   uint8_t lastActiveBri = 0;
   uint8_t lastActiveBriWhenOn = 128; // Яркость когда лента была включена
   
+  // Отслеживание смены пресетов по расписанию
+  uint8_t lastTrackedPreset = 0;
+  uint8_t lastCallMode = 0;
+  uint32_t lastPresetActivationTime = 0; // Время последней активации нашего пресета
+  
   // Состояние кнопки
   bool buttonPressed = false;
   uint32_t buttonPressTime = 0;
@@ -71,7 +76,7 @@ private:
     for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
       const Segment& seg = strip.getSegment(s);
       if (seg.isActive()) {
-        // Проверяем, что это не наш пресет "go"
+        // Если пресет НЕ активен - сохраняем состояние как обычно
         if (!isActionPresetActive()) {
           lastActiveEffect = seg.mode;
           lastActiveSpeed = seg.speed;
@@ -89,9 +94,10 @@ private:
           Serial.printf("%s: Tracked state: on=%s, bri=%d, effect=%d\n",
                         getTimestamp().c_str(), lastActiveStateOn ? "true" : "false",
                         lastActiveBri, lastActiveEffect);
-        } else {
-          Serial.printf("%s: Ignoring our own effect (preset 'go')\n", getTimestamp().c_str());
         }
+        // Если пресет "go" активен, но currentPreset изменился (внешнее событие)
+        // это означает что расписание переключило пресет - НЕ игнорируем!
+        // Обработка будет в trackPresetChange()
         break;
       }
     }
@@ -139,43 +145,34 @@ private:
     ignoreNextStateChange = true;
     ignoreNextPowerChange = true;
     
-    if (shouldBeOn && lastActiveStateOn) {
-      // Восстанавливаем предыдущее состояние с правильной яркостью
-      bri = lastActiveBriWhenOn;
-      
-      // Восстанавливаем параметры эффекта для всех сегментов
-      for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
-        Segment& seg = strip.getSegment(s);
-        if (seg.isActive()) {
-          seg.setMode(lastActiveEffect);
-          seg.speed = lastActiveSpeed;
-          seg.intensity = lastActiveIntensity;
-          seg.setPalette(lastActivePalette);
-          seg.setColor(0, lastActiveColor);
-        }
+    // ВСЕГДА восстанавливаем правильный эффект (который должен быть)
+    for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
+      Segment& seg = strip.getSegment(s);
+      if (seg.isActive()) {
+        seg.setMode(lastActiveEffect);
+        seg.speed = lastActiveSpeed;
+        seg.intensity = lastActiveIntensity;
+        seg.setPalette(lastActivePalette);
+        seg.setColor(0, lastActiveColor);
       }
-      
+    }
+    
+    // Теперь решаем - включена лента или выключена
+    if (shouldBeOn && lastActiveStateOn) {
+      // Лента ДОЛЖНА быть включена
+      bri = lastActiveBriWhenOn;
       stateChanged = true;
-      Serial.printf("%s: Restored previous state: effect=%d\n", getTimestamp().c_str(), 
-                    lastActiveEffect);
+      Serial.printf("%s: Restored state ON: effect=%d, bri=%d\n", 
+                    getTimestamp().c_str(), lastActiveEffect, bri);
     } else {
-      // Правильно выключаем свет используя WLED API (как в toggleOnOff)
+      // Лента ДОЛЖНА быть выключена (но эффект уже восстановлен)
       if (bri != 0) {
         briLast = bri;  // Сохраняем текущую яркость
         bri = 0;        // Устанавливаем яркость в 0
         stateChanged = true;
       }
-      
-      Serial.printf("%s: Turned off light\n", getTimestamp().c_str());
-      
-      // Затем переключаем эффект на Solid (0) для всех сегментов, но НЕ включаем ленту
-      for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
-        Segment& seg = strip.getSegment(s);
-        if (seg.isActive()) {
-          seg.setMode(0); // Solid effect
-          seg.setColor(0, BLACK);
-        }
-      }
+      Serial.printf("%s: Restored state OFF: effect=%d (but powered off)\n", 
+                    getTimestamp().c_str(), lastActiveEffect);
     }
   }
   
@@ -197,6 +194,9 @@ private:
         restoreStateWithSchedule();
         actionPresetActive = false;
         
+        // Сбрасываем отслеживание пресета, так как возвращаемся к эффекту, а не пресету
+        lastTrackedPreset = 0;
+        
         clearButtonEvent();
         break;
         
@@ -211,9 +211,13 @@ private:
   void onStateChange(uint8_t mode) override {
     if (!enabled) return;
     
+    // Сохраняем режим вызова для отслеживания
+    lastCallMode = mode;
+    
     // Всегда отслеживаем изменения состояния
     trackStateChange();
     trackPowerChange();
+    trackPresetChange();
   }
   
   // Отслеживание изменений яркости (включения/выключения)
@@ -225,14 +229,105 @@ private:
       return;
     }
     
-    // Обновляем состояние включения/выключения только если кнопка не нажата И эффект не активен
-    if (!buttonPressed && !actionPresetActive) {
-      bool currentStateOn = bri > 0;
-      if (currentStateOn != lastActiveStateOn) {
-        lastActiveStateOn = currentStateOn;
+    // Отслеживаем изменения состояния включения/выключения ВСЕГДА
+    // Это важно для отслеживания внешних изменений (расписание) даже когда кнопка нажата
+    bool currentStateOn = bri > 0;
+    if (currentStateOn != lastActiveStateOn) {
+      lastActiveStateOn = currentStateOn;
+      
+      if (buttonPressed || actionPresetActive) {
+        Serial.printf("%s: EXTERNAL power change while button pressed: %s\n", 
+                      getTimestamp().c_str(), currentStateOn ? "ON" : "OFF");
+      } else {
         Serial.printf("%s: Power state changed: %s\n", getTimestamp().c_str(), 
                       currentStateOn ? "ON" : "OFF");
       }
+      
+      // Обновляем яркость для правильного восстановления
+      if (currentStateOn && bri > 0) {
+        lastActiveBriWhenOn = bri;
+      }
+    }
+  }
+  
+  // Отслеживание смены пресетов (включая time-controlled presets)
+  void trackPresetChange() {
+    // Проверяем, изменился ли текущий пресет
+    if (currentPreset != lastTrackedPreset) {
+      // Игнорируем изменения в течение 500мс после активации нашего пресета
+      // Это защита от ложных срабатываний при активации пресета "go"
+      uint32_t timeSinceOurActivation = millis() - lastPresetActivationTime;
+      if (timeSinceOurActivation < 500) {
+        Serial.printf("%s: Ignoring preset change (too soon after our activation: %dms)\n", 
+                      getTimestamp().c_str(), timeSinceOurActivation);
+        lastTrackedPreset = currentPreset;
+        return;
+      }
+      
+      // Получаем текущее время
+      time_t now = time(nullptr);
+      struct tm* timeinfo = localtime(&now);
+      char timeStr[64];  // Увеличен размер буфера для устранения предупреждения компилятора
+      snprintf(timeStr, sizeof(timeStr), "%04d-%02d-%02d %02d:%02d:%02d",
+               timeinfo->tm_year + 1900, timeinfo->tm_mon + 1, timeinfo->tm_mday,
+               timeinfo->tm_hour, timeinfo->tm_min, timeinfo->tm_sec);
+      
+      // Определяем источник смены пресета
+      const char* source = "Unknown";
+      switch(lastCallMode) {
+        case 0: source = "INIT"; break;
+        case 1: source = "Direct Change"; break;
+        case 2: source = "Button"; break;
+        case 3: source = "Notification (UDP/DMX)"; break;
+        case 4: source = "Nightlight"; break;
+        case 5: source = "Timer/Schedule"; break; // CALL_MODE_NO_NOTIFY - используется для таймеров
+        case 7: source = "Hue"; break;
+        case 10: source = "Alexa"; break;
+        case 12: source = "Button Preset"; break;
+        default: source = "Other"; break;
+      }
+      
+      // Логируем событие смены пресета
+      Serial.printf("%s: ====== PRESET CHANGE DETECTED ======\n", getTimestamp().c_str());
+      Serial.printf("%s: Time: %s\n", getTimestamp().c_str(), timeStr);
+      Serial.printf("%s: Previous preset: %d\n", getTimestamp().c_str(), lastTrackedPreset);
+      Serial.printf("%s: New preset: %d\n", getTimestamp().c_str(), currentPreset);
+      Serial.printf("%s: Call mode: %d\n", getTimestamp().c_str(), lastCallMode);
+      Serial.printf("%s: Source: %s\n", getTimestamp().c_str(), source);
+      
+      // ВАЖНО: Если кнопка нажата и пресет изменился - это ВНЕШНЕЕ событие
+      // (например, расписание переключило пресет пока кнопка была нажата)
+      if (buttonPressed || actionPresetActive) {
+        Serial.printf("%s: EXTERNAL preset change while button pressed!\n", getTimestamp().c_str());
+        Serial.printf("%s: Updating target state from new preset\n", getTimestamp().c_str());
+        
+        // Извлекаем параметры нового пресета, который уже применен к ленте
+        for (size_t s = 0; s < strip.getSegmentsNum(); s++) {
+          const Segment& seg = strip.getSegment(s);
+          if (seg.isActive()) {
+            lastActiveEffect = seg.mode;
+            lastActiveSpeed = seg.speed;
+            lastActiveIntensity = seg.intensity;
+            lastActivePalette = seg.palette;
+            lastActiveColor = seg.colors[0];
+            lastActiveStateOn = bri > 0;
+            lastActiveBri = bri;
+            
+            if (bri > 0) {
+              lastActiveBriWhenOn = bri;
+            }
+            
+            Serial.printf("%s: Updated target: on=%s, bri=%d, effect=%d\n",
+                          getTimestamp().c_str(), lastActiveStateOn ? "true" : "false",
+                          lastActiveBri, lastActiveEffect);
+            break;
+          }
+        }
+      }
+      
+      Serial.printf("%s: =====================================\n", getTimestamp().c_str());
+      
+      lastTrackedPreset = currentPreset;
     }
   }
   
@@ -280,6 +375,10 @@ private:
       ::applyPreset(presetId, CALL_MODE_BUTTON);
       delay(100);
       actionPresetActive = true;
+      
+      // Запоминаем время активации и текущий пресет
+      lastPresetActivationTime = millis();
+      lastTrackedPreset = currentPreset;
       
       // Сохраняем состояние питания, которое было ДО активации пресета
       lastActiveStateOn = wasOnBeforePreset;
